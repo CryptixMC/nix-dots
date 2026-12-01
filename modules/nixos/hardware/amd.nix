@@ -25,9 +25,11 @@ let
     ethtool -s "$iface" speed 1000 duplex full autoneg on
   '';
 
-  # eGPU BAR 0 (256MB) comes up at 0x0: the inner TB bridge (51:01.0) gets a
-  # tiny window and hotplug never redistributes the outer bridge's (50:00.0)
-  # spare space. Removing the inner bridges and rescanning from 50:00.0 fixes it.
+  # eGPU BAR 0 (256MB) comes up at 0x0: the dock's inner bridge gets a tiny
+  # window and hotplug never redistributes the outer bridge's spare space.
+  # Removing the inner bridges and rescanning from the outer one fixes it.
+  # The chain is read from the GPU's sysfs path, since bus numbers depend on
+  # which TB port the dock is in.
   egpuBarFixScript = pkgs.writeShellScript "egpu-bar-fix" ''
     PATH=${
       lib.makeBinPath [
@@ -68,65 +70,51 @@ let
 
     log "BAR 0 stuck at 0x0; attempting bridge window reallocation..."
 
-    # Topology: 50:00.0 -> 51:01.0 -> 52:00.0 -> 53:00.0 -> 54:00.0 (GPU).
-    GPU_BDF=$(basename "$GPU_SYS")            # e.g. 0000:54:00.0
-    GPU_BUS=$(echo "$GPU_BDF" | cut -d: -f2)  # e.g. 54 (hex sysfs notation)
+    # Real path: /sys/devices/pci0000:00/<root port>/<outer>/<inner>/.../<GPU>.
+    # The outer bridge is the dock's upstream port, right below the TB root port.
+    GPU_REAL=$(readlink -f "$GPU_SYS")
+    HOST=$(echo "$GPU_REAL" | cut -d/ -f4)
+    ROOT_PORT=$(echo "$GPU_REAL" | cut -d/ -f5)
+    OUTER=$(echo "$GPU_REAL" | cut -d/ -f6)
+    INNER=$(echo "$GPU_REAL" | cut -d/ -f7)
+    OUTER_SYS="/sys/devices/$HOST/$ROOT_PORT/$OUTER"
 
-    OUTER_SEC=$(setpci -s 50:00.0 SECONDARY_BUS.B 2>/dev/null)
-    OUTER_SEC=$(printf '%02x' "0x$OUTER_SEC" 2>/dev/null)
-
-    # Walk up from the GPU bus to the bridge sitting on OUTER_SEC.
-    TARGET_BRIDGE=""
-    CUR_BUS="$GPU_BUS"
-
-    for _i in 1 2 3 4 5; do
-      for dev in /sys/bus/pci/devices/0000:*; do
-        bdf=$(basename "$dev" | sed 's/0000://')
-        sec=$(setpci -s "$bdf" SECONDARY_BUS.B 2>/dev/null) || continue
-        sec=$(printf '%02x' "0x$sec" 2>/dev/null) || continue
-        if [ "$sec" = "$CUR_BUS" ]; then
-          pri=$(setpci -s "$bdf" PRIMARY_BUS.B 2>/dev/null)
-          pri=$(printf '%02x' "0x$pri" 2>/dev/null) || continue
-          if [ "$pri" = "$OUTER_SEC" ]; then
-            TARGET_BRIDGE="$dev"
-            break 2
-          fi
-          CUR_BUS="$pri"
-          break
-        fi
-      done
-    done
-
-    if [ -z "$TARGET_BRIDGE" ]; then
-      # Fallback: the inner bridge is always 51:01.0 on this machine.
-      [ -e /sys/bus/pci/devices/0000:51:01.0 ] && TARGET_BRIDGE=/sys/bus/pci/devices/0000:51:01.0
-    fi
-
-    if [ -z "$TARGET_BRIDGE" ]; then
-      log "Could not locate inner TB bridge — giving up"
+    # Only ever remove devices behind a TB root port: anything on bus 00 is
+    # internal (00:06.0 is the NVMe root port), and removing it kills the system.
+    case "$ROOT_PORT" in
+      0000:00:07.*) ;;
+      *)
+        log "GPU is not behind a Thunderbolt root port ($GPU_REAL) — refusing"
+        exit 1
+        ;;
+    esac
+    case "$OUTER" in
+      0000:00:* | "")
+        log "outer bridge '$OUTER' is on the root bus — refusing"
+        exit 1
+        ;;
+    esac
+    if [ -z "$INNER" ] || [ "$INNER" = "$(basename "$GPU_REAL")" ] || [ ! -d "$OUTER_SYS" ]; then
+      log "unexpected eGPU topology ($GPU_REAL) — refusing"
       exit 1
     fi
 
-    log "Removing ALL inner TB bridges under 50:00.0 and rescanning clean"
+    log "Removing inner TB bridges under $OUTER and rescanning clean"
 
     # Unbind amdgpu first to avoid kernel warnings on device removal.
     if [ -e "$GPU_SYS/driver" ]; then
       echo "$(basename "$GPU_SYS")" > "$GPU_SYS/driver/unbind" 2>/dev/null || true
     fi
 
-    # Remove all bridges on OUTER_SEC so the rescan allocates from a clean slate.
-    for dev in /sys/bus/pci/devices/0000:*; do
-      bdf=$(basename "$dev" | sed 's/0000://')
-      pri=$(setpci -s "$bdf" PRIMARY_BUS.B 2>/dev/null) || continue
-      pri=$(printf '%02x' "0x$pri" 2>/dev/null) || continue
-      if [ "$pri" = "$OUTER_SEC" ]; then
-        log "Removing bridge $bdf (primary=$pri)"
-        echo 1 > "$dev/remove" 2>/dev/null || true
-      fi
+    # Remove every child of the outer bridge so the rescan allocates from a clean slate.
+    for dev in "$OUTER_SYS"/0000:*; do
+      [ -e "$dev/remove" ] || continue
+      log "Removing bridge $(basename "$dev")"
+      echo 1 > "$dev/remove" 2>/dev/null || true
     done
     sleep 1
 
-    echo 1 > /sys/bus/pci/devices/0000:50:00.0/rescan
+    echo 1 > "$OUTER_SYS/rescan"
     sleep 3
 
     for d in /sys/bus/pci/devices/0000:*; do
