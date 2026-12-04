@@ -397,11 +397,11 @@
         "rust-overlay": "rust-overlay_2"
       },
       "locked": {
-        "lastModified": 1796355407,
-        "narHash": "sha256-keRb2bjStH4SYZr58dTO4jwKMGUQZ4WH8kgXZuKYOHg=",
+        "lastModified": 1796359537,
+        "narHash": "sha256-xgeVq52UCKlRlrODkeXIDrJgplRERFEqmLEClR3+2I4=",
         "ref": "refs/heads/main",
-        "rev": "52546c740f58b4b12ddddff32a163de11e088399",
-        "revCount": 112,
+        "rev": "5ebd832c23e7aa85511e06eadc8e4a5b08c57578",
+        "revCount": 113,
         "type": "git",
         "url": "ssh://git@github.com/CryptixMC/qubi-core"
       },
