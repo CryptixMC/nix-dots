@@ -20,10 +20,11 @@ in
     # Password-only at the greeter by design (see fprintd.nix).
   };
 
-  # Colon-free alias for the iGPU, used by AQ_DRM_DEVICES in SessionCommand.qml (that var is
-  # colon-separated, so the by-path name pci-0000:00:02.0-card splits and Hyprland finds no GPU).
+  # Colon-free aliases for the iGPU and eGPU, used by AQ_DRM_DEVICES in SessionCommand.qml (that
+  # var is colon-separated, so by-path names like pci-0000:00:02.0-card split and match nothing).
   services.udev.extraRules = ''
     SUBSYSTEM=="drm", KERNEL=="card*", KERNELS=="0000:00:02.0", DRIVERS=="i915", SYMLINK+="dri/igpu"
+    SUBSYSTEM=="drm", KERNEL=="card*", DRIVERS=="amdgpu", ATTRS{vendor}=="0x1002", ATTRS{device}=="0x73bf", SYMLINK+="dri/egpu"
   '';
 
   # Wallpaper handoff from the desktop session to the greeter, so $HOME can stay

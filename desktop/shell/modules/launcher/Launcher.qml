@@ -4,6 +4,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Widgets
 import "../../theme"
+import "../../services"
 import "files"
 import "games"
 import "system"
@@ -15,8 +16,28 @@ import "system"
 PanelWindow {
     id: root
 
-    screen: Quickshell.screens[0] ?? null
+    // Follows the focused monitor only while hidden, so it opens where you are
+    // and doesn't jump screens when the cursor crosses over while it's open.
+    property var pinnedScreen: null
+    screen: pinnedScreen ?? Quickshell.screens[0] ?? null
     visible: LauncherState.visible
+
+    Component.onCompleted: pinnedScreen = Monitors.focusedScreen
+
+    Connections {
+        target: Monitors
+        function onFocusedScreenChanged() {
+            if (!LauncherState.visible)
+                root.pinnedScreen = Monitors.focusedScreen;
+        }
+    }
+    Connections {
+        target: LauncherState
+        function onVisibleChanged() {
+            if (!LauncherState.visible)
+                root.pinnedScreen = Monitors.focusedScreen;
+        }
+    }
     focusable: true
 
     anchors {

@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "../../../theme"
+import "../../../services"
 
 // Monitor layout: drag to arrange, pick mode/scale/rotation, set primary.
 // kanshi re-applies its profile whenever outputs change and its output state
@@ -53,7 +54,7 @@ Item {
     }
 
     function outputLine(m, overrides) {
-        if (m.disabled)
+        if (overrides.disabled ?? m.disabled)
             return `  output "${root.criteria(m)}" disable`;
         const o = Object.assign({
             mode: `${m.width}x${m.height}@${Number(m.refreshRate).toFixed(3)}Hz`,
@@ -63,7 +64,8 @@ Item {
             transform: m.transform % 4
         }, overrides);
         const transform = ["normal", "90", "180", "270"][o.transform];
-        return `  output "${root.criteria(m)}" enable mode ${o.mode} position ${Math.round(o.x)},${Math.round(o.y)} scale ${o.scale} transform ${transform}`;
+        const mode = o.mode ? ` mode ${o.mode}` : "";
+        return `  output "${root.criteria(m)}" enable${mode} position ${Math.round(o.x)},${Math.round(o.y)} scale ${o.scale} transform ${transform}`;
     }
 
     // Drops this output set's profile from the runtime file, keeping other sets'.
@@ -94,6 +96,26 @@ Item {
     // Back to the hand-written kanshi.nix profile for this output set.
     function resetLayout() {
         root.writeProfiles(root.otherProfiles());
+    }
+
+    // The last enabled output can't be turned off, so a later unplug can't leave
+    // you with no screen (Monitors.qml covers the unplug side). One turned back
+    // on is placed right of the current layout.
+    function setEnabled(m, on) {
+        if (!on) {
+            if (root.monitors.length > 1)
+                root.setMonitor(m, {
+                    disabled: true
+                });
+            return;
+        }
+        root.setMonitor(m, {
+            disabled: false,
+            mode: (m.availableModes ?? [])[0] ?? "",
+            x: root.monitors.length ? Math.max(...root.monitors.map(o => o.x + root.logicalSize(o).w)) : 0,
+            y: root.monitors.length ? Math.min(...root.monitors.map(o => o.y)) : 0,
+            scale: 1
+        });
     }
 
     // Hyprland has no primary flag; anchoring the monitor at 0x0 is what XWayland
@@ -233,7 +255,7 @@ Item {
                         }));
             } else {
                 try {
-                    root.allMonitors = JSON.parse(hyprctlOut.text);
+                    root.allMonitors = JSON.parse(hyprctlOut.text).filter(m => !Monitors.isVirtual(m.name));
                     root.usingFallback = false;
                 } catch (e) {
                     console.warn(`SystemDisplay: failed to parse hyprctl monitors all -j: ${e}`);
@@ -251,6 +273,7 @@ Item {
         id: chip
         required property string label
         property bool active: false
+        property bool locked: false
         signal activated
 
         width: chipText.implicitWidth + 20
@@ -259,6 +282,7 @@ Item {
         color: chip.active ? ThemeDefaults.alpha(Theme.color.accentPurple, 0.2) : (chipMouse.containsMouse ? Theme.color.launcherItemSelectedBg : "transparent")
         border.width: Theme.spacing.borderHairline
         border.color: chip.active ? Theme.color.accentPurple : Theme.color.launcherBorder
+        opacity: chip.locked ? 0.5 : 1
 
         Text {
             id: chipText
@@ -273,7 +297,7 @@ Item {
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            enabled: !root.usingFallback
+            enabled: !root.usingFallback && !chip.locked
             onClicked: chip.activated()
         }
     }
@@ -402,6 +426,25 @@ Item {
             }
         }
 
+        // Every connected output, including the disabled ones the map can't show.
+        SectionLabel {
+            text: "Outputs"
+        }
+        Flow {
+            width: parent.width
+            spacing: 6
+            Repeater {
+                model: root.allMonitors
+                delegate: Chip {
+                    required property var modelData
+                    label: `${modelData.name} · ${modelData.disabled ? "off" : "on"}`
+                    active: !modelData.disabled
+                    locked: !modelData.disabled && root.monitors.length <= 1
+                    onActivated: root.setEnabled(modelData, modelData.disabled)
+                }
+            }
+        }
+
         // Controls for the selected monitor.
         Column {
             width: parent.width
@@ -504,7 +547,7 @@ Item {
             Text {
                 width: parent.width
                 wrapMode: Text.Wrap
-                text: "Saved per set of connected monitors in ~/.local/state/quickshell-kanshi.conf. Reset returns to the kanshi.nix profile."
+                text: "Saved per set of connected monitors in ~/.local/state/quickshell-kanshi.conf. Reset returns to the kanshi.nix profile. The last monitor that's on can't be turned off."
                 color: Theme.color.launcherPlaceholderFg
                 font.family: Theme.font.family
                 font.pixelSize: Theme.font.sizeSmall - 1

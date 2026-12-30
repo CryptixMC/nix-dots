@@ -197,9 +197,14 @@ let
     # which the "docked" profile disabled, or no output is left on.
     log "stopping kanshi, disabling eGPU-attached outputs, enabling eDP-1"
     as_user systemctl --user stop kanshi.service 2>/dev/null || true
-    hyprctl_user keyword monitor DP-6,disable
-    hyprctl_user keyword monitor HDMI-A-2,disable
-    hyprctl_user keyword monitor eDP-1,preferred,auto,1
+    # Connector names shift between docks, so read them from the card's own sysfs.
+    hyprctl_user eval 'hl.monitor({ output = "eDP-1", mode = "preferred", position = "auto", scale = 1 })'
+    for conn in "$GPU_SYS"/drm/card*/card*-*; do
+      [ "$(cat "$conn/status" 2>/dev/null)" = "connected" ] || continue
+      name=$(basename "$conn" | sed 's/^card[0-9]*-//')
+      hyprctl_user eval "hl.monitor({ output = \"$name\", disabled = true })"
+    done
+    sleep 1
 
     # Unbind amdgpu while the link is still live, with its consumers already gone.
     GPU_BDF=$(basename "$GPU_SYS")

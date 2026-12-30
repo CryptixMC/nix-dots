@@ -1,1 +1,2 @@
 singleton SystemStats 1.0 SystemStats.qml
+singleton Monitors 1.0 Monitors.qml
